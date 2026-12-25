@@ -73,6 +73,9 @@ test("no arguments is a usage error when stdin is not a TTY", () => {
 });
 
 test("interactive mode accepts prompts until /quit", async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "halo-agent-cli-interactive-"));
+  const configPath = path.join(dir, "config.yaml");
+  await writeFile(configPath, "model: auto\n", "utf8");
   const server = http.createServer((req, res) => {
     if (req.url === "/api/tags") {
       res.writeHead(200, { "content-type": "application/json" });
@@ -108,6 +111,8 @@ test("interactive mode accepts prompts until /quit", async () => {
         env: {
           ...process.env,
           HALO_AGENT_FORCE_INTERACTIVE: "1",
+          HALO_AGENT_CONFIG: configPath,
+          HALO_MODELS_CONFIG: path.join(dir, "models.yaml"),
         },
         stdio: ["pipe", "pipe", "pipe"],
       },
@@ -142,6 +147,7 @@ test("interactive mode accepts prompts until /quit", async () => {
     assert.match(stdout, /\/quit/);
   } finally {
     await new Promise((resolve) => server.close(resolve));
+    await rm(dir, { recursive: true, force: true });
   }
 });
 

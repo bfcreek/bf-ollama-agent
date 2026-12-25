@@ -176,6 +176,53 @@ test("a request model overrides the default and is echoed back", async () => {
   assert.equal(client.calls[0].model, "llama3.2:latest");
 });
 
+test("tier-preset cloud uses the installed pin and rejects a missing pin", async () => {
+  const { PINNED_MODELS } = await import("../src/model-routing.mjs");
+  const client = new FakeClient([{ role: "assistant", content: "ok" }], {
+    models: [PINNED_MODELS.cloud, "gpt-oss:20b"],
+    detailedModels: [
+      { name: PINNED_MODELS.cloud, sizeBytes: 1, parameterSize: "1T" },
+      { name: "gpt-oss:20b", sizeBytes: 14e9, parameterSize: "21B" },
+    ],
+    capabilitiesByModel: {
+      [PINNED_MODELS.cloud]: ["tools", "thinking"],
+      "gpt-oss:20b": ["tools", "thinking"],
+    },
+  });
+  await startServer(client);
+
+  const ok = await postChat({
+    model: "tier-preset cloud",
+    messages: [{ role: "user", content: "hi" }],
+  });
+  const body = await ok.json();
+  assert.equal(ok.status, 200);
+  assert.equal(body.model, PINNED_MODELS.cloud);
+  assert.equal(client.calls[0].model, PINNED_MODELS.cloud);
+
+  await new Promise((resolve) => server.close(resolve));
+  const missing = new FakeClient([{ role: "assistant", content: "ok" }], {
+    models: ["gpt-oss:20b", "gpt-oss:120b-cloud"],
+    detailedModels: [
+      { name: "gpt-oss:20b", sizeBytes: 14e9, parameterSize: "21B" },
+      { name: "gpt-oss:120b-cloud", sizeBytes: 1, parameterSize: "117B" },
+    ],
+    capabilitiesByModel: {
+      "gpt-oss:20b": ["tools", "thinking"],
+      "gpt-oss:120b-cloud": ["tools", "thinking"],
+    },
+  });
+  await startServer(missing);
+  const rejected = await postChat({
+    model: "tier-preset cloud",
+    messages: [{ role: "user", content: "hi" }],
+  });
+  assert.equal(rejected.status, 400);
+  const err = await rejected.json();
+  assert.match(err.error.message, /not installed/);
+  assert.equal(missing.calls.length, 0);
+});
+
 test("a non-tool-capable request model is rejected with 400", async () => {
   const client = new FakeClient([{ role: "assistant", content: "ok" }]);
   await startServer(client);

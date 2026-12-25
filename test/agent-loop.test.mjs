@@ -77,6 +77,7 @@ test("system prompt is short and stays out of task specifics", () => {
   assert.match(DEFAULT_SYSTEM_PROMPT, /Communication:/);
   assert.match(DEFAULT_SYSTEM_PROMPT, /final message must[\s\S]*stand alone/i);
   assert.match(DEFAULT_SYSTEM_PROMPT, /Change only what the task requires/);
+  assert.match(DEFAULT_SYSTEM_PROMPT, /Implementing an app means writing the program, not a skill spec/);
   assert.match(DEFAULT_SYSTEM_PROMPT, /Only run git commit or git push when the user asked/);
   // The safety line is about intent to harm others; security work on the
   // user's own code must not read as a refusal trigger.

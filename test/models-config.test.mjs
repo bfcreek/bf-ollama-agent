@@ -71,10 +71,13 @@ test("loadModelsConfig reads HALO_MODELS_CONFIG", async () => {
   }
 });
 
-test("resolveCliModel uses tier bands when models.yaml exists and model is auto", async () => {
+test("resolveCliModel uses cloud preset bands when models.yaml exists and model is auto", async () => {
   const client = {
     async listModelsDetailed() {
-      return [{ name: "glm-4.6:cloud", sizeBytes: 1, parameterSize: "1T" }];
+      return [
+        { name: "glm-4.6:cloud", sizeBytes: 1, parameterSize: "1T" },
+        { name: PINNED_MODELS.cloud, sizeBytes: 1, parameterSize: "1T" },
+      ];
     },
     async show() {
       return { capabilities: ["tools", "thinking"] };
@@ -87,7 +90,7 @@ test("resolveCliModel uses tier bands when models.yaml exists and model is auto"
     modelsConfig,
     true,
   );
-  assert.equal(routed.model, "glm-4.6:cloud");
+  assert.equal(routed.model, PINNED_MODELS.cloud);
 });
 
 test("resolveCliModel honors explicit --model over tier routing", async () => {
@@ -162,7 +165,52 @@ test("resolveCliModel requireVision uses the band vision model", async () => {
   assert.equal(routed.model, "devstral-small-2:latest");
 });
 
-test("resolveCliModel cloud-only preset prefers an installed cloud model over local auto-select", async () => {
+test("resolveCliModel cloud preset uses the installed pin", async () => {
+  const client = {
+    async listModelsDetailed() {
+      return [
+        { name: PINNED_MODELS.cloud, sizeBytes: 1, parameterSize: "1T" },
+        { name: "gpt-oss:20b", sizeBytes: 14e9, parameterSize: "21B" },
+      ];
+    },
+    async show() {
+      return { capabilities: ["tools", "thinking"] };
+    },
+  };
+  const routed = await resolveCliModel(
+    { model: "tier-preset cloud", baseUrl: "http://127.0.0.1:11434", taskTier: 2 },
+    client,
+    normalizeModelsConfigValues({}).values,
+    false,
+  );
+  assert.equal(routed.model, PINNED_MODELS.cloud);
+});
+
+test("resolveCliModel cloud preset throws when the pin is missing", async () => {
+  const client = {
+    async listModelsDetailed() {
+      return [
+        { name: "gpt-oss:20b", sizeBytes: 14e9, parameterSize: "21B" },
+        { name: "gpt-oss:120b-cloud", sizeBytes: 1, parameterSize: "117B" },
+      ];
+    },
+    async show() {
+      return { capabilities: ["tools", "thinking"] };
+    },
+  };
+  await assert.rejects(
+    () =>
+      resolveCliModel(
+        { model: "tier-preset cloud", baseUrl: "http://127.0.0.1:11434", taskTier: 2 },
+        client,
+        normalizeModelsConfigValues({}).values,
+        false,
+      ),
+    { name: "ModelRoutingError", message: new RegExp(`${PINNED_MODELS.cloud}.*not installed`) },
+  );
+});
+
+test("resolveCliModel cloud-max preset throws when the pin is missing", async () => {
   const client = {
     async listModelsDetailed() {
       return [
@@ -174,12 +222,14 @@ test("resolveCliModel cloud-only preset prefers an installed cloud model over lo
       return { capabilities: ["tools", "thinking"] };
     },
   };
-  const routed = await resolveCliModel(
-    { model: "tier-preset cloud-max", baseUrl: "http://127.0.0.1:11434", taskTier: 2 },
-    client,
-    normalizeModelsConfigValues({}).values,
-    false,
+  await assert.rejects(
+    () =>
+      resolveCliModel(
+        { model: "tier-preset cloud-max", baseUrl: "http://127.0.0.1:11434", taskTier: 2 },
+        client,
+        normalizeModelsConfigValues({}).values,
+        false,
+      ),
+    { name: "ModelRoutingError", message: new RegExp(`${PINNED_MODELS.cloudMax}.*not installed`) },
   );
-  assert.equal(routed.model, "kimi-k2.6:cloud");
-  assert.ok(routed.warnings.some((w) => /cloud-only preset|strongest installed cloud/i.test(w)));
 });

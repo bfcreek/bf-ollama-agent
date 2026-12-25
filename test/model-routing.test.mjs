@@ -112,13 +112,15 @@ test("untagged request matches any tag of the same base name", () => {
   assert.equal(routed.model, "qwen2.5:14b-instruct");
 });
 
-test("missing model falls back to the first tool-capable installed model", () => {
-  const routed = resolveModel({
-    requested: "no-such-model",
-    installed: ["gemma3:12b", "llava:7b", "qwen3-coder:30b"],
-  });
-  assert.equal(routed.model, "qwen3-coder:30b");
-  assert.match(routed.warnings[0], /not installed; falling back to 'qwen3-coder:30b'/);
+test("missing model throws instead of switching to another installed model", () => {
+  assert.throws(
+    () =>
+      resolveModel({
+        requested: "no-such-model",
+        installed: ["gemma3:12b", "llava:7b", "qwen3-coder:30b"],
+      }),
+    { name: "ModelRoutingError", message: /no-such-model.*not installed/ },
+  );
 });
 
 test("installed model without tool support is rejected", () => {
@@ -154,7 +156,7 @@ test("nothing installed is tool-capable: reject", () => {
       }),
     {
       name: "ModelRoutingError",
-      message: /no tool-capable model was found/,
+      message: /no-such-model.*not installed/,
     },
   );
 });
@@ -231,18 +233,20 @@ test("resolveModelDetected runs unverifiable installed models with a warning", a
   assert.match(routed.warnings[0], /Could not verify/);
 });
 
-test("resolveModelDetected falls back using detected capabilities", async () => {
+test("resolveModelDetected throws when the requested model is missing", async () => {
   const client = makeShowClient({
     "gemma3:12b": ["completion"],
     "brand-new-agent:7b": ["completion", "tools"],
   });
-  const routed = await resolveModelDetected({
-    requested: "no-such-model",
-    installed: ["gemma3:12b", "brand-new-agent:7b"],
-    client,
-  });
-  assert.equal(routed.model, "brand-new-agent:7b");
-  assert.match(routed.warnings[0], /falling back/);
+  await assert.rejects(
+    () =>
+      resolveModelDetected({
+        requested: "no-such-model",
+        installed: ["gemma3:12b", "brand-new-agent:7b"],
+        client,
+      }),
+    { name: "ModelRoutingError", message: /no-such-model.*not installed/ },
+  );
 });
 
 const GB = 1e9;
@@ -440,17 +444,19 @@ test("resolveModelAuto rejects an explicit model without tool support", async ()
   );
 });
 
-test("resolveModelAuto auto-selects when the explicit model is not installed", async () => {
+test("resolveModelAuto throws when the explicit model is not installed", async () => {
   const client = makeAutoClient([
     { name: "qwen3:14b", sizeBytes: 9 * GB, parameterSize: "14.8B", capabilities: THINKING_TOOLS },
   ]);
-  const routed = await resolveModelAuto({
-    requested: "no-such-model",
-    client,
-    totalMemBytes: 64 * GB,
-  });
-  assert.equal(routed.model, "qwen3:14b");
-  assert.match(routed.warnings[0], /not installed; auto-selecting/);
+  await assert.rejects(
+    () =>
+      resolveModelAuto({
+        requested: "no-such-model",
+        client,
+        totalMemBytes: 64 * GB,
+      }),
+    { name: "ModelRoutingError", message: /no-such-model.*not installed/ },
+  );
 });
 
 test("listClassifiedModelsDetected groups by probed capabilities", async () => {

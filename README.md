@@ -136,8 +136,8 @@ saves. When no local model qualifies, an installed
 cloud value model (`glm-5.3-flash:cloud`) first: local-first, cloud only when we
 must. Explicit `--model` names are always honored
 (untagged names match their tags, so `llama3.2` finds `llama3.2:latest`)
-with a warning when the choice looks too weak; missing names fall back to
-auto-selection. Capabilities are asked of Ollama itself (`/api/show`), so
+with a warning when the choice looks too weak. A named model that is not
+installed is an error: pull it, or pass `--model auto`. Capabilities are asked of Ollama itself (`/api/show`), so
 new models classify correctly; a family-name list is the fallback for older
 Ollama versions. `bf-agent models` shows the classification and what
 `auto` would pick.

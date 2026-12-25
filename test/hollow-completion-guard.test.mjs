@@ -4,7 +4,9 @@ import { test } from "node:test";
 import { AgentLoop } from "../src/agent-loop.mjs";
 import {
   createHollowCompletionGuard,
+  goalAsksForSkillOrDoc,
   guardHollowCompletion,
+  hasImplementationMutation,
   hasMutatingToolUse,
   withHollowCompletionGuard,
 } from "../src/hollow-completion-guard.mjs";
@@ -64,6 +66,44 @@ test("guard challenges create goals with zero mutating tools", () => {
   assert.match(decision.followupMessage, /no mutating tools/);
   assert.match(decision.followupMessage, /Fully functional Electron app/);
   assert.match(decision.followupMessage, /Do not ask the user to restate the task/);
+});
+
+test("SKILL.md writes do not satisfy an implement-the-game goal", () => {
+  const steps = [
+    {
+      kind: "tool-calls",
+      toolCalls: [{ name: "write_file", ok: true, args: { path: "SKILL.md" } }],
+    },
+  ];
+  assert.equal(goalAsksForSkillOrDoc("let's implement the simple game described in game.md"), false);
+  assert.equal(hasImplementationMutation(steps, "let's implement the simple game described in game.md"), false);
+  const decision = guardHollowCompletion({
+    goal: "let's implement the simple game described in game.md",
+    text: "`SKILL.md` has been created.",
+    steps,
+    loopCount: 0,
+  });
+  assert.match(decision.followupMessage, /markdown specs such as SKILL\.md/);
+});
+
+test("named skill or doc updates still count as mutations", () => {
+  const steps = [
+    {
+      kind: "tool-calls",
+      toolCalls: [{ name: "edit_file", ok: true, args: { path: "SKILL.md" } }],
+    },
+  ];
+  assert.equal(goalAsksForSkillOrDoc("update the doc to reflect that it is an electron app."), true);
+  assert.equal(hasImplementationMutation(steps, "update SKILL.md"), true);
+  assert.deepEqual(
+    guardHollowCompletion({
+      goal: "update SKILL.md",
+      text: "Updated SKILL.md.",
+      steps,
+      loopCount: 0,
+    }),
+    {},
+  );
 });
 
 test("guard allows Q&A goals and verified mutations", () => {

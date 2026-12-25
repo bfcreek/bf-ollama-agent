@@ -22,6 +22,16 @@ export class ModelRoutingError extends Error {
   }
 }
 
+/**
+ * @param {string} requested
+ * @returns {ModelRoutingError}
+ */
+export function missingModelError(requested) {
+  return new ModelRoutingError(
+    `Model '${requested}' is not installed. Pull it with: ollama pull ${requested}`,
+  );
+}
+
 /** Below this many billions of parameters, agent tasks mostly fail. */
 export const MIN_EFFECTIVE_PARAMS_B = 7;
 
@@ -489,7 +499,7 @@ export async function resolveModelAuto({
       warnings.push(`Could not verify '${requested}' is installed; Ollama returned no models.`);
       return { model: requested, warnings };
     }
-    warnings.push(`Model '${requested}' is not installed; auto-selecting instead.`);
+    throw missingModelError(requested);
   }
 
   const suggestion = await suggestModel({ client, models, totalMemBytes, requireVision });
@@ -535,16 +545,7 @@ export async function resolveModelDetected({ requested, installed, client }) {
     return { model: match, warnings };
   }
 
-  for (const name of installed) {
-    if ((await detectToolCapable(client, name)) === true) {
-      warnings.push(`Model '${requested}' is not installed; falling back to '${name}'.`);
-      return { model: name, warnings };
-    }
-  }
-
-  throw new ModelRoutingError(
-    `Model '${requested}' is not installed and no tool-capable model was found. Install one with: ollama pull llama3.2`,
-  );
+  throw missingModelError(requested);
 }
 
 /**
@@ -553,9 +554,8 @@ export async function resolveModelDetected({ requested, installed, client }) {
  * @param {object} options
  * @param {string} options.requested Model the user asked for.
  * @param {string[]} options.installed Names from Ollama (usually tagged).
- * @returns {{model: string, warnings: string[]}} The installed tool-capable
- *   match or a tool-capable fallback.
- * @throws {ModelRoutingError} When no tool-capable model can be used.
+ * @returns {{model: string, warnings: string[]}} The installed tool-capable match.
+ * @throws {ModelRoutingError} When the requested model is missing or not tool-capable.
  */
 export function resolveModel({ requested, installed }) {
   const warnings = [];
@@ -573,15 +573,7 @@ export function resolveModel({ requested, installed }) {
     return { model: match, warnings };
   }
 
-  const fallback = installed.find((name) => isLikelyToolCapable(name) === true);
-  if (fallback) {
-    warnings.push(`Model '${requested}' is not installed; falling back to '${fallback}'.`);
-    return { model: fallback, warnings };
-  }
-
-  throw new ModelRoutingError(
-    `Model '${requested}' is not installed and no tool-capable model was found. Install one with: ollama pull llama3.2`,
-  );
+  throw missingModelError(requested);
 }
 
 /**

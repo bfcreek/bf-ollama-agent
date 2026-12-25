@@ -21,7 +21,12 @@ import {
   assertToolCapable,
   assertVisionCapable,
 } from "./model-routing.mjs";
+import { loadModelsConfig, resolveCliModel } from "./models-config.mjs";
 import { configureClientModel, modelPromptOverlay } from "./model-tuning.mjs";
+import {
+  applyTierPresetPolicy,
+  coerceTierPresetModel,
+} from "./tier-models.mjs";
 import { OllamaClient } from "./ollama-client.mjs";
 import { ensureProjectIndex } from "./project-index.mjs";
 import { createProviderClient, shouldRouteOllamaModel } from "./providers/factory.mjs";
@@ -183,6 +188,8 @@ export {
   createHollowCompletionGuard,
   guardHollowCompletion,
   hasMutatingToolUse,
+  hasImplementationMutation,
+  goalAsksForSkillOrDoc,
   withHollowCompletionGuard,
 } from "./hollow-completion-guard.mjs";
 
@@ -337,6 +344,28 @@ export function resolveStreakNudgeOptions(streakNudge, haloScanInfo) {
   };
 }
 
+/**
+ * Resolve a coerced tier-preset the same way the CLI does, including
+ * models.yaml bands. A missing pin throws instead of switching models.
+ *
+ * @param {object} routeOptions
+ * @param {object} client
+ * @param {boolean} requireVision
+ */
+async function resolveSdkTierModel(routeOptions, client, requireVision) {
+  const loaded = await loadModelsConfig();
+  return resolveCliModel(
+    {
+      ...routeOptions,
+      requireVision,
+      baseUrl: routeOptions.baseUrl || client.baseUrl,
+    },
+    client,
+    loaded.values,
+    loaded.exists,
+  );
+}
+
 export async function createAgent({
   model = "auto",
   baseUrl,
@@ -373,27 +402,45 @@ export async function createAgent({
   let providerSetup = null;
   let resolvedClient = client;
 
+  const routeOptions = {
+    model: model || "auto",
+    tierPreset: null,
+    taskTier: null,
+    baseUrl,
+    requireVision,
+    think,
+  };
+  coerceTierPresetModel(routeOptions);
+  if (routeOptions.tierPreset) {
+    applyTierPresetPolicy(routeOptions, routeOptions.tierPreset, {
+      thinkExplicit: think !== undefined,
+    });
+  }
+
   if (!resolvedClient) {
     providerSetup = await createProviderClient({
       provider,
-      model,
+      model: routeOptions.model,
       baseUrl,
       apiKey,
       numCtx,
-      think,
+      think: routeOptions.think ?? think,
       supervisorProvider,
       supervisorModel,
     });
     resolvedClient = providerSetup.client;
     if (shouldRouteOllamaModel(providerSetup)) {
       const routeModel =
-        providerSetup.kind === "nested" ? (supervisorModel ?? "auto") : resolvedModel;
+        providerSetup.kind === "nested" ? (supervisorModel ?? "auto") : routeOptions.model;
       try {
-        const routed = await resolveModelAuto({
-          requested: routeModel,
-          client: resolvedClient,
-          requireVision,
-        });
+        const routed =
+          routeOptions.tierPreset && providerSetup.kind !== "nested"
+            ? await resolveSdkTierModel(routeOptions, resolvedClient, requireVision)
+            : await resolveModelAuto({
+                requested: routeModel,
+                client: resolvedClient,
+                requireVision,
+              });
         resolvedModel = routed.model;
         resolvedClient.model = routed.model;
         await configureClientModel(resolvedClient, routed.model);
@@ -408,13 +455,13 @@ export async function createAgent({
         if (requireVision) assertVisionCapable(routeModel);
         resolvedModel = routeModel;
       }
-    } else if (!model || model === "auto") {
+    } else if (!routeOptions.model || routeOptions.model === "auto") {
       throw new ModelRoutingError(
         `Provider '${provider}' requires an explicit model (auto-routing is Ollama-only).`,
       );
     } else {
-      resolvedModel = model;
-      resolvedClient.model = model;
+      resolvedModel = routeOptions.model;
+      resolvedClient.model = routeOptions.model;
     }
   }
 

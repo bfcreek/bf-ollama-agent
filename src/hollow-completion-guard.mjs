@@ -6,12 +6,17 @@
  * (Ollama / OpenAI / Anthropic). Bounded by AgentLoop.maxStopHookLoops.
  */
 
+import { changedFilesFromSteps } from "./session-store.mjs";
+
 /** Goals that normally need workspace changes or shell work. */
 export const IMPLEMENTATION_GOAL =
   /\b(fix|implement|add|edit|refactor|create|write|delete|update|rename|migrate|build|patch)\b/i;
 
 /** Approval-gated builtins that change the workspace or run shell. */
 export const MUTATING_TOOL_NAMES = new Set(["write_file", "edit_file", "run_command"]);
+
+/** Spec / skill markdown that is not an implementation deliverable. */
+const SPEC_MARKDOWN_RE = /\.md$/i;
 
 /**
  * @param {Array<{kind?: string, toolCalls?: Array<{name?: string, ok?: boolean}>}>} [steps]
@@ -26,6 +31,48 @@ export function hasMutatingToolUse(steps) {
     }
   }
   return false;
+}
+
+/**
+ * True when the user asked to author a skill, README, or other markdown spec.
+ * "Implement the game described in game.md" names a source file, not a write.
+ *
+ * @param {string} [goal]
+ * @returns {boolean}
+ */
+export function goalAsksForSkillOrDoc(goal) {
+  const text = String(goal ?? "");
+  if (/\b(?:skill\.md|skill file|readme(?:\.md)?)\b/i.test(text)) return true;
+  if (/\b(?:write|update|edit|rewrite|create)\b[\s\S]{0,50}\b(?:docs?|documentation|spec(?:ification)?|[\w./-]+\.md)\b/i.test(text)) {
+    return true;
+  }
+  return /\b(?:the|a|this)\s+doc(?:ument)?\b/i.test(text);
+}
+
+/**
+ * Implementation goals need a real program change. A SKILL.md / README write
+ * alone does not count unless the goal asked for that document.
+ *
+ * @param {Array<object>} [steps]
+ * @param {string} [goal]
+ * @returns {boolean}
+ */
+export function hasImplementationMutation(steps, goal) {
+  if (!hasMutatingToolUse(steps)) return false;
+  if (goalAsksForSkillOrDoc(goal)) return true;
+
+  for (const step of steps ?? []) {
+    if (step?.kind !== "tool-calls") continue;
+    for (const tc of step.toolCalls ?? []) {
+      const name = tc?.name ?? tc?.function?.name ?? "";
+      if (name === "run_command" && tc?.ok !== false) return true;
+    }
+  }
+
+  const written = changedFilesFromSteps(steps ?? []);
+  // Older tests record write_file without a path; keep treating that as a mutation.
+  if (written.length === 0) return true;
+  return written.some((file) => !SPEC_MARKDOWN_RE.test(String(file).replace(/\\/g, "/")));
 }
 
 /**
@@ -51,16 +98,22 @@ export function claimsQaOnly(text) {
 export function guardHollowCompletion({ goal, text, steps, loopCount } = {}, { maxLoops = 2 } = {}) {
   if ((loopCount ?? 0) >= maxLoops) return {};
   if (!IMPLEMENTATION_GOAL.test(String(goal ?? ""))) return {};
-  if (hasMutatingToolUse(steps)) return {};
+  if (hasImplementationMutation(steps, goal)) return {};
   if (claimsQaOnly(text)) return {};
 
+  const specOnly = hasMutatingToolUse(steps);
   return {
-    followupMessage:
-      "This looks like implementation work, but no mutating tools (write_file, edit_file, or run_command) ran. " +
-      "Use those tools to make the changes, then verify before declaring done. " +
-      "Do not ask the user to restate the task or to choose a file — the request above is the task. " +
-      "If the goal is truly Q&A with no workspace changes, say so explicitly and answer." +
-      (text ? `\n\nYour previous claim was:\n${String(text).slice(0, 800)}` : ""),
+    followupMessage: specOnly
+      ? "This looks like implementation work, but the only files written were markdown specs such as SKILL.md. " +
+        "Create or edit the program files the task needs, then verify before declaring done. " +
+        "Do not substitute a skill definition or plan document for the implementation. " +
+        "Do not ask the user to restate the task or to choose a file — the request above is the task." +
+        (text ? `\n\nYour previous claim was:\n${String(text).slice(0, 800)}` : "")
+      : "This looks like implementation work, but no mutating tools (write_file, edit_file, or run_command) ran. " +
+        "Use those tools to make the changes, then verify before declaring done. " +
+        "Do not ask the user to restate the task or to choose a file — the request above is the task. " +
+        "If the goal is truly Q&A with no workspace changes, say so explicitly and answer." +
+        (text ? `\n\nYour previous claim was:\n${String(text).slice(0, 800)}` : ""),
   };
 }
 

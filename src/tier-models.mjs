@@ -76,6 +76,11 @@ export function getTierPresetPolicy(preset) {
   if (preset === "cloud-max") {
     return { think: "max", cloudOnly: true };
   }
+  // Cloud is the no-GPU pin. Falling back to a local model would silently
+  // ignore the preset the caller asked for.
+  if (preset === "cloud") {
+    return { think: null, cloudOnly: true };
+  }
   return { think: null, cloudOnly: false };
 }
 

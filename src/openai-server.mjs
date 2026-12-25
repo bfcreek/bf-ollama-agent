@@ -23,7 +23,8 @@ import {
   ModelRoutingError,
   resolveModelAuto,
 } from "./model-routing.mjs";
-import { resolveTierModel } from "./tier-models.mjs";
+import { loadModelsConfig, resolveCliModel } from "./models-config.mjs";
+import { coerceTierPresetModel, resolveTierModel } from "./tier-models.mjs";
 
 const MAX_BODY_BYTES = 10 * 1024 * 1024;
 
@@ -253,6 +254,25 @@ async function resolveRequestModel({
   tierModels = null,
   defaultTier = 2,
 }) {
+  const coerced = { model: requested, tierPreset: null };
+  coerceTierPresetModel(coerced);
+  if (coerced.tierPreset) {
+    const loaded = await loadModelsConfig();
+    const routed = await resolveCliModel(
+      {
+        model: "auto",
+        tierPreset: coerced.tierPreset,
+        taskTier: defaultTier,
+        baseUrl: client?.baseUrl,
+        requireVision,
+      },
+      client,
+      loaded.values,
+      loaded.exists,
+    );
+    return routed.model;
+  }
+
   const pinned = requested && requested !== "auto" ? requested : undefined;
 
   if (!requireVision) {
@@ -293,17 +313,12 @@ async function resolveRequestModel({
   if (tierModels?.length) {
     const fromTier = resolveTierModel(defaultTier, tierModels, null, { requireVision: true });
     if (fromTier) {
-      try {
-        const routed = await resolveModelAuto({
-          requested: fromTier,
-          client,
-          requireVision: true,
-        });
-        return routed.model;
-      } catch (err) {
-        if (!(err instanceof ModelRoutingError)) throw err;
-        // Tier vision model missing / unsuitable — fall through.
-      }
+      const routed = await resolveModelAuto({
+        requested: fromTier,
+        client,
+        requireVision: true,
+      });
+      return routed.model;
     }
   }
 

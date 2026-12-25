@@ -112,7 +112,7 @@ test("cloud-max policy enables max think and cloud-only routing", () => {
   const policy = getTierPresetPolicy("cloud-max");
   assert.equal(policy.think, "max");
   assert.equal(policy.cloudOnly, true);
-  assert.equal(getTierPresetPolicy("cloud").cloudOnly, false);
+  assert.equal(getTierPresetPolicy("cloud").cloudOnly, true);
 
   const applied = applyTierPresetPolicy({ think: "auto" }, "cloud-max");
   assert.equal(applied.think, "max");

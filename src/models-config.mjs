@@ -7,7 +7,7 @@ import { existsSync } from "node:fs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 
-import { isCloudModel, resolveModelAuto, suggestModel } from "./model-routing.mjs";
+import { isCloudModel, ModelRoutingError, resolveModelAuto } from "./model-routing.mjs";
 import {
   DEFAULT_TIER_PRESET,
   coerceTierPresetModel,
@@ -196,40 +196,20 @@ export async function resolveCliModel(
 }
 
 /**
- * Cloud-only presets must not silently hop to a local model when any cloud
- * rung is installed. Local fallback is last-resort and warned.
+ * Cloud-only presets must stay on a cloud model. A missing pin is an error,
+ * not a silent hop to another installed model.
  *
  * @param {object} options
  * @param {object} client
  * @param {{model: string, warnings: string[]}} routed
  * @param {boolean} requireVision
  */
-async function maybePreferInstalledCloud(options, client, routed, requireVision) {
+async function maybePreferInstalledCloud(options, _client, routed, _requireVision) {
   const cloudOnly = getTierPresetPolicy(options.tierPreset).cloudOnly === true;
   if (!cloudOnly || isCloudModel(routed.model)) return routed;
-  let pick = null;
-  try {
-    const models = await client.listModelsDetailed();
-    pick = await suggestModel({ client, models, requireVision, cloudOnly: true });
-  } catch {
-    // Fall through to the warned local fallback below.
-  }
-  if (pick) {
-    return {
-      model: pick.model,
-      warnings: [
-        ...(routed.warnings ?? []),
-        `Using '${pick.model}': strongest installed cloud model for cloud-only preset '${options.tierPreset}'.`,
-      ],
-    };
-  }
-  return {
-    ...routed,
-    warnings: [
-      ...(routed.warnings ?? []),
-      `Tier preset '${options.tierPreset}' is cloud-only but no cloud model is installed; using '${routed.model}'.`,
-    ],
-  };
+  throw new ModelRoutingError(
+    `Tier preset '${options.tierPreset}' is cloud-only, but routing resolved non-cloud model '${routed.model}'.`,
+  );
 }
 
 export { openConfigInEditor };
